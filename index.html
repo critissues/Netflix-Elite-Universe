@@ -1,0 +1,348 @@
+import React, { useState, useEffect } from 'react';
+import { X, Play, Star, Clock, Calendar, Users, Image as ImageIcon, ChevronLeft } from 'lucide-react';
+import ReactPlayer from 'react-player';
+import { Movie, MovieDetails, Language } from '../types';
+import { tmdbService, getImageUrl } from '../services/tmdb';
+import { translations } from '../translations';
+import { motion, AnimatePresence } from 'motion/react';
+
+const Player = ReactPlayer as any;
+
+interface MovieModalProps {
+  movie: Movie;
+  currentLang: Language;
+  onClose: () => void;
+  onBack?: () => void;
+  canGoBack?: boolean;
+  onActorClick: (actorId: number) => void;
+  onMovieClick: (movie: Movie) => void;
+  autoPlay?: boolean;
+}
+
+export const MovieModal: React.FC<MovieModalProps> = ({ 
+  movie, 
+  currentLang, 
+  onClose, 
+  onBack,
+  canGoBack = false,
+  onActorClick, 
+  onMovieClick, 
+  autoPlay = false 
+}) => {
+  const [details, setDetails] = useState<MovieDetails | null>(null);
+  const [recommendations, setRecommendations] = useState<Movie[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [selectedImage, setSelectedImage] = useState<string | null>(null);
+  const t = translations[currentLang];
+
+  useEffect(() => {
+    const fetchData = async () => {
+      setLoading(true);
+      try {
+        const [detailsData, recsData] = await Promise.all([
+          tmdbService.fetchDetails(currentLang, movie.media_type || 'movie', movie.id),
+          tmdbService.fetchRecommendations(currentLang, movie.media_type || 'movie', movie.id)
+        ]);
+        setDetails(detailsData);
+        setRecommendations(recsData);
+      } catch (error) {
+        console.error('Error fetching details:', error);
+      } finally {
+        setLoading(false);
+      }
+    };
+    fetchData();
+  }, [movie, currentLang]);
+
+  const trailer = details?.videos.results.find(v => (v.type === 'Trailer' || v.type === 'Teaser') && v.site === 'YouTube');
+
+  const getAgeRating = () => {
+    if (!details) return null;
+    let rating = '';
+    if (movie.media_type === 'tv') {
+      rating = details.content_ratings?.results.find(r => r.iso_3166_1 === 'US' || r.iso_3166_1 === 'GR')?.rating || '';
+    } else {
+      rating = details.release_dates?.results.find(r => r.iso_3166_1 === 'US' || r.iso_3166_1 === 'GR')?.release_dates[0]?.certification || '';
+    }
+
+    if (!rating) return null;
+
+    const ratingMap: Record<string, string> = {
+      'G': '0+', 'TV-G': '0+', 'TV-Y': '0+',
+      'PG': '7+', 'TV-PG': '7+', 'TV-Y7': '7+',
+      'PG-13': '13+', 'TV-14': '14+',
+      'R': '17+', 'NC-17': '18+', 'TV-MA': '18+',
+      'NR': 'N/A', 'UR': 'N/A'
+    };
+
+    if (/^\d+$/.test(rating)) return `${rating}+`;
+    return ratingMap[rating] || rating;
+  };
+
+  const ageRating = getAgeRating();
+
+  return (
+    <motion.div 
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      className="fixed inset-0 z-[100] flex items-center justify-center p-4 md:p-8 bg-black/95 backdrop-blur-md"
+      onClick={onClose}
+    >
+      <motion.div 
+        initial={{ scale: 0.9, opacity: 0, y: 20 }}
+        animate={{ scale: 1, opacity: 1, y: 0 }}
+        exit={{ scale: 0.9, opacity: 0, y: 20 }}
+        className="relative w-full max-w-6xl max-h-[90vh] bg-zinc-950 rounded-2xl overflow-y-auto overflow-x-hidden custom-scrollbar border border-white/10 shadow-2xl"
+        onClick={e => e.stopPropagation()}
+      >
+        {/* Dynamic Background Image */}
+        {details && (
+          <div 
+            className="absolute inset-0 opacity-20 blur-3xl pointer-events-none"
+            style={{ 
+              backgroundImage: `url(${getImageUrl(details.backdrop_path, 'original')})`,
+              backgroundSize: 'cover',
+              backgroundPosition: 'center'
+            }}
+          />
+        )}
+
+        <div className="absolute top-4 right-4 md:top-6 md:right-8 z-50 flex items-center gap-2">
+          {canGoBack && (
+            <button 
+              onClick={onBack}
+              className="p-2 bg-black/50 hover:bg-zinc-800 rounded-full text-white transition-colors border border-white/10"
+            >
+              <ChevronLeft className="w-6 h-6 md:w-8 md:h-8" />
+            </button>
+          )}
+          <button 
+            onClick={onClose}
+            className="p-2 bg-black/50 hover:bg-red-600 rounded-full text-white transition-colors border border-white/10"
+          >
+            <X className="w-6 h-6 md:w-8 md:h-8" />
+          </button>
+        </div>
+
+        {loading ? (
+          <div className="h-[60vh] flex items-center justify-center">
+            <div className="w-12 h-12 border-4 border-white/10 border-t-red-600 rounded-full animate-spin" />
+          </div>
+        ) : details && (
+          <div className="flex flex-col relative z-10">
+            <div className="relative aspect-video w-full bg-black overflow-hidden">
+              {trailer ? (
+                <div className="w-full h-full">
+                  <Player
+                    url={`https://www.youtube.com/watch?v=${trailer.key}`}
+                    width="100%"
+                    height="100%"
+                    playing={autoPlay}
+                    controls={true}
+                    config={{
+                      youtube: {
+                        playerVars: { 
+                          showinfo: 1,
+                          origin: typeof window !== 'undefined' ? window.location.origin : ''
+                        }
+                      }
+                    }}
+                  />
+                </div>
+              ) : (
+                <img 
+                  src={getImageUrl(details.backdrop_path, 'original')} 
+                  alt={details.title || details.name}
+                  className="w-full h-full object-cover opacity-60"
+                />
+              )}
+              <div className="absolute bottom-0 left-0 w-full h-32 bg-gradient-to-t from-zinc-950 to-transparent" />
+            </div>
+
+            <div className="p-6 md:p-12 -mt-12 relative z-10">
+              <div className="flex flex-col md:flex-row gap-8">
+                <div className="hidden md:block w-64 flex-none">
+                  <img 
+                    src={getImageUrl(details.poster_path)} 
+                    alt={details.title || details.name}
+                    className="w-full rounded-xl shadow-2xl border border-white/10"
+                  />
+                </div>
+
+                <div className="flex-1 space-y-6">
+                  <div>
+                    <h1 className="text-3xl md:text-5xl font-black text-white mb-2 tracking-tighter uppercase">
+                      {details.title || details.name}
+                    </h1>
+                    {details.tagline && (
+                      <p className="text-red-500 font-bold italic text-lg">{details.tagline}</p>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap gap-4 text-sm font-bold uppercase tracking-widest text-gray-400">
+                    <div className="flex items-center gap-1 text-white bg-white/5 px-3 py-1 rounded-full border border-white/10">
+                      <Star className="w-4 h-4 text-yellow-500 fill-yellow-500" />
+                      {details.vote_average.toFixed(1)}
+                    </div>
+                    <div className="flex items-center gap-1 bg-white/5 px-3 py-1 rounded-full border border-white/10">
+                      <Calendar className="w-4 h-4" />
+                      {(details.release_date || details.first_air_date || '').split('-')[0]}
+                    </div>
+                    {(details.runtime || (details.episode_run_time && details.episode_run_time[0])) && (
+                      <div className="flex items-center gap-1 bg-white/5 px-3 py-1 rounded-full border border-white/10">
+                        <Clock className="w-4 h-4" />
+                        {details.runtime || details.episode_run_time![0]} min
+                      </div>
+                    )}
+                    {ageRating && (
+                      <div className="flex items-center gap-1 bg-red-600/20 text-red-500 px-3 py-1 rounded-full border border-red-600/30">
+                        {ageRating}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap gap-2">
+                    {details.genres.map(genre => (
+                      <span key={genre.id} className="text-[10px] md:text-xs font-black bg-zinc-800 text-gray-300 px-3 py-1 rounded-full uppercase tracking-widest border border-white/5">
+                        {genre.name}
+                      </span>
+                    ))}
+                  </div>
+
+                  <p className="text-gray-300 text-lg leading-relaxed font-medium">
+                    {details.overview || "No description available in your language."}
+                  </p>
+
+                  <div className="space-y-4">
+                    <h3 className="text-white font-black text-xl flex items-center gap-2 uppercase tracking-tighter">
+                      <Users className="w-5 h-5 text-red-600" />
+                      {t.cast}
+                    </h3>
+                    <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-4">
+                      {details.credits.cast.slice(0, 12).map(actor => (
+                        <div 
+                          key={actor.id} 
+                          className="text-center group cursor-pointer"
+                          onClick={() => onActorClick(actor.id)}
+                        >
+                          <div className="aspect-square rounded-full overflow-hidden mb-2 border-2 border-transparent group-hover:border-red-600 transition-all shadow-lg">
+                            <img 
+                              src={getImageUrl(actor.profile_path)} 
+                              alt={actor.name}
+                              className="w-full h-full object-cover"
+                            />
+                          </div>
+                          <p className="text-white text-[10px] md:text-xs font-bold truncate group-hover:text-red-500 transition-colors">{actor.name}</p>
+                          <p className="text-gray-500 text-[8px] md:text-[10px] truncate">{actor.character}</p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Gallery Section */}
+                  {details.images && details.images.backdrops.length > 0 && (
+                    <div className="space-y-4 pt-8 border-t border-white/10">
+                      <h3 className="text-white font-black text-xl flex items-center gap-2 uppercase tracking-tighter">
+                        <ImageIcon className="w-5 h-5 text-red-600" />
+                        {t.gallery}
+                      </h3>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        {details.images.backdrops.slice(0, 6).map((img, idx) => (
+                          <motion.div
+                            key={idx}
+                            whileHover={{ scale: 1.02 }}
+                            onClick={() => setSelectedImage(getImageUrl(img.file_path, 'original'))}
+                            className="relative aspect-video rounded-xl overflow-hidden border border-white/10 shadow-xl cursor-zoom-in group"
+                          >
+                            <img 
+                              src={getImageUrl(img.file_path, 'original')} 
+                              className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+                              alt={`Gallery ${idx}`}
+                            />
+                            <div className="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                              <ImageIcon className="w-8 h-8 text-white" />
+                            </div>
+                          </motion.div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {recommendations.length > 0 && (
+                    <div className="space-y-4 pt-8 border-t border-white/10">
+                      <h3 className="text-white font-black text-xl flex items-center gap-2 uppercase tracking-tighter">
+                        <Star className="w-5 h-5 text-red-600" />
+                        {t.recommendations}
+                      </h3>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
+                        {recommendations.slice(0, 10).map(rec => (
+                          <motion.div
+                            key={rec.id}
+                            whileHover={{ scale: 1.05, y: -5 }}
+                            onClick={() => onMovieClick(rec)}
+                            className="cursor-pointer bg-zinc-900/50 rounded-xl overflow-hidden border border-white/5 hover:border-red-600/50 transition-all group shadow-lg"
+                          >
+                            <div className="relative aspect-[2/3]">
+                              <img 
+                                src={getImageUrl(rec.poster_path)} 
+                                className="w-full h-full object-cover group-hover:opacity-80 transition-opacity" 
+                                alt={rec.title || rec.name}
+                              />
+                              <div className="absolute top-2 right-2 bg-black/60 backdrop-blur-md px-1.5 py-0.5 rounded text-[8px] font-black text-red-500 border border-red-600/20">
+                                ★ {rec.vote_average.toFixed(1)}
+                              </div>
+                            </div>
+                            <div className="p-2 space-y-1">
+                              <p className="text-[10px] font-black text-white truncate uppercase tracking-tighter group-hover:text-red-500 transition-colors">
+                                {rec.title || rec.name}
+                              </p>
+                              <p className="text-[9px] text-gray-500 font-bold">
+                                {(rec.release_date || rec.first_air_date || '').split('-')[0]}
+                              </p>
+                            </div>
+                          </motion.div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+      </motion.div>
+
+      {/* Full Screen Image Preview */}
+      <AnimatePresence>
+        {selectedImage && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={(e) => {
+              e.stopPropagation();
+              setSelectedImage(null);
+            }}
+            className="fixed inset-0 z-[300] flex items-center justify-center p-4 md:p-12 bg-black/95 backdrop-blur-2xl cursor-zoom-out"
+          >
+            <button 
+              onClick={() => setSelectedImage(null)}
+              className="absolute top-8 right-8 p-3 bg-white/10 hover:bg-red-600 rounded-full text-white transition-colors z-50"
+            >
+              <X className="w-8 h-8" />
+            </button>
+            <motion.img
+              initial={{ scale: 0.9, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.9, opacity: 0 }}
+              src={selectedImage}
+              className="max-w-full max-h-full object-contain rounded-lg shadow-2xl"
+              alt="Full screen preview"
+            />
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </motion.div>
+  );
+};

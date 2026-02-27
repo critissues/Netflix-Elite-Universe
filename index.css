@@ -1,0 +1,491 @@
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { Navbar } from './components/Navbar';
+import { Sidebar } from './components/Sidebar';
+import { Hero } from './components/Hero';
+import { MovieRow } from './components/MovieRow';
+import { MovieModal } from './components/MovieModal';
+import { ActorModal } from './components/ActorModal';
+import { Movie, Language } from './types';
+import { tmdbService } from './services/tmdb';
+import { translations } from './translations';
+import { motion, AnimatePresence } from 'motion/react';
+import { LayoutGrid, List, ChevronDown, Plus } from 'lucide-react';
+import { cn } from './lib/utils';
+
+type SortOption = 'newest' | 'oldest' | 'rating';
+type ViewMode = 'grid' | 'list';
+
+type StackItem = 
+  | { type: 'movie'; movie: Movie; autoPlay?: boolean }
+  | { type: 'actor'; id: number };
+
+export default function App() {
+  const [currentLang, setCurrentLang] = useState<Language>((localStorage.getItem('userLang') as Language) || 'el');
+  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const [trending, setTrending] = useState<Movie[]>([]);
+  const [heroMovie, setHeroMovie] = useState<Movie | null>(null);
+  const [topMovies, setTopMovies] = useState<Movie[]>([]);
+  const [topSeries, setTopSeries] = useState<Movie[]>([]);
+  const [searchResults, setSearchResults] = useState<{ results: any[]; page: number; totalPages: number; query: string } | null>(null);
+  
+  // Navigation Stack
+  const [navigationStack, setNavigationStack] = useState<StackItem[]>([]);
+  
+  const [genreResults, setGenreResults] = useState<{ id: number; type: 'movie' | 'tv'; name: string; movies: Movie[]; page: number; totalPages: number } | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+
+  // View & Sort States
+  const [sortBy, setSortBy] = useState<SortOption>('newest');
+  const [viewMode, setViewMode] = useState<ViewMode>('grid');
+  const [gridSize, setGridSize] = useState<number>(5); // 2 to 6 columns
+
+  const pushToStack = (item: StackItem) => {
+    setNavigationStack(prev => [...prev, item]);
+  };
+
+  const popFromStack = () => {
+    setNavigationStack(prev => prev.slice(0, -1));
+  };
+
+  const clearStack = () => {
+    setNavigationStack([]);
+  };
+
+  const currentItem = navigationStack[navigationStack.length - 1];
+  const t = translations[currentLang];
+
+  const fetchData = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [trendingData, topMoviesData, topSeriesData] = await Promise.all([
+        tmdbService.fetchTrending(currentLang),
+        tmdbService.fetchTopRated(currentLang, 'movie'),
+        tmdbService.fetchTopRated(currentLang, 'tv'),
+      ]);
+      setTrending(trendingData.results);
+      setHeroMovie(trendingData.results[Math.floor(Math.random() * Math.min(trendingData.results.length, 10))]);
+      setTopMovies(topMoviesData.results);
+      setTopSeries(topSeriesData.results);
+    } catch (error) {
+      console.error('Error fetching data:', error);
+    } finally {
+      setLoading(false);
+    }
+  }, [currentLang]);
+
+  useEffect(() => {
+    fetchData();
+  }, [fetchData]);
+
+  const handleLangChange = (lang: Language) => {
+    setCurrentLang(lang);
+    localStorage.setItem('userLang', lang);
+  };
+
+  const handleSearch = async (query: string) => {
+    if (query.length < 2) {
+      setSearchResults(null);
+      return;
+    }
+    const data = await tmdbService.search(currentLang, query, 1);
+    setSearchResults({ results: data.results, page: 1, totalPages: data.total_pages, query });
+    setGenreResults(null);
+  };
+
+  const loadMoreSearch = async () => {
+    if (!searchResults || loadingMore || searchResults.page >= searchResults.totalPages) return;
+    setLoadingMore(true);
+    try {
+      const nextPage = searchResults.page + 1;
+      const data = await tmdbService.search(currentLang, searchResults.query, nextPage);
+      setSearchResults({
+        ...searchResults,
+        results: [...searchResults.results, ...data.results],
+        page: nextPage
+      });
+    } catch (error) {
+      console.error('Error loading more search:', error);
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  const handleGenreSelect = async (id: number, type: 'movie' | 'tv', name: string) => {
+    setLoading(true);
+    setIsSidebarOpen(false);
+    try {
+      const data = await tmdbService.fetchByGenre(currentLang, type, id, 1);
+      setGenreResults({ id, type, name, movies: data.results, page: 1, totalPages: data.total_pages });
+      setSearchResults(null);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (error) {
+      console.error('Error fetching genre data:', error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const loadMoreGenre = async () => {
+    if (!genreResults || loadingMore || genreResults.page >= genreResults.totalPages) return;
+    setLoadingMore(true);
+    try {
+      const nextPage = genreResults.page + 1;
+      const data = await tmdbService.fetchByGenre(currentLang, genreResults.type, genreResults.id, nextPage);
+      setGenreResults({
+        ...genreResults,
+        movies: [...genreResults.movies, ...data.results],
+        page: nextPage
+      });
+    } catch (error) {
+      console.error('Error loading more:', error);
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  const goHome = () => {
+    setSearchResults(null);
+    setGenreResults(null);
+    clearStack();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const sortItems = (items: any[]) => {
+    return [...items].sort((a, b) => {
+      if (sortBy === 'newest') {
+        const dateA = new Date(a.release_date || a.first_air_date || 0).getTime();
+        const dateB = new Date(b.release_date || b.first_air_date || 0).getTime();
+        return dateB - dateA;
+      }
+      if (sortBy === 'oldest') {
+        const dateA = new Date(a.release_date || a.first_air_date || 0).getTime();
+        const dateB = new Date(b.release_date || b.first_air_date || 0).getTime();
+        return dateA - dateB;
+      }
+      if (sortBy === 'rating') {
+        return (b.vote_average || 0) - (a.vote_average || 0);
+      }
+      return 0;
+    });
+  };
+
+  const searchCategories = useMemo(() => {
+    if (!searchResults) return null;
+    return {
+      movies: sortItems(searchResults.results.filter(i => i.media_type === 'movie')),
+      series: sortItems(searchResults.results.filter(i => i.media_type === 'tv')),
+      actors: searchResults.results.filter(i => i.media_type === 'person')
+    };
+  }, [searchResults, sortBy]);
+
+  const sortedGenreMovies = useMemo(() => {
+    if (!genreResults) return [];
+    return sortItems(genreResults.movies);
+  }, [genreResults, sortBy]);
+
+  const renderMovieCard = (movie: Movie) => (
+    <motion.div
+      key={movie.id}
+      whileHover={{ scale: 1.05 }}
+      onClick={() => setSelectedMovie(movie)}
+      className={cn(
+        "cursor-pointer bg-zinc-900 rounded-xl overflow-hidden border border-white/5 hover:border-red-600/50 transition-all group",
+        viewMode === 'list' ? "flex gap-4 p-2 h-32" : "flex flex-col"
+      )}
+    >
+      <img 
+        src={tmdbService.getImageUrl(movie.poster_path)} 
+        className={cn(
+          "object-cover",
+          viewMode === 'list' ? "w-20 h-full rounded-lg" : "w-full aspect-[2/3]"
+        )} 
+      />
+      <div className={cn("p-3", viewMode === 'list' ? "flex-1 flex flex-col justify-center" : "")}>
+        <p className="text-xs font-bold truncate uppercase tracking-tighter">{movie.title || movie.name}</p>
+        <div className="flex items-center justify-between mt-1">
+          <p className="text-[10px] text-red-600 font-black">★ {movie.vote_average.toFixed(1)}</p>
+          <p className="text-[10px] text-gray-500">{(movie.release_date || movie.first_air_date || '').split('-')[0]}</p>
+        </div>
+        {viewMode === 'list' && (
+          <p className="text-[10px] text-gray-400 line-clamp-2 mt-2">{movie.overview}</p>
+        )}
+      </div>
+    </motion.div>
+  );
+
+  const renderActorCard = (actor: any) => (
+    <motion.div
+      key={actor.id}
+      whileHover={{ scale: 1.05 }}
+      onClick={() => setSelectedActorId(actor.id)}
+      className="cursor-pointer bg-zinc-900 rounded-xl overflow-hidden border border-white/5 hover:border-red-600/50 transition-all group flex flex-col"
+    >
+      <img src={tmdbService.getImageUrl(actor.profile_path)} className="w-full aspect-square object-cover" />
+      <div className="p-3">
+        <p className="text-xs font-bold truncate uppercase tracking-tighter">{actor.name}</p>
+        <p className="text-[10px] text-gray-500 mt-1">{actor.known_for_department}</p>
+      </div>
+    </motion.div>
+  );
+
+  const gridColsClass = {
+    2: "grid-cols-2",
+    3: "grid-cols-2 sm:grid-cols-3",
+    4: "grid-cols-2 sm:grid-cols-3 md:grid-cols-4",
+    5: "grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5",
+    6: "grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6",
+    7: "grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-7",
+    8: "grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-8",
+    9: "grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-9",
+    10: "grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-10"
+  }[gridSize as 2|3|4|5|6|7|8|9|10];
+
+  return (
+    <div className="min-h-screen bg-black text-white selection:bg-red-600 selection:text-white font-sans">
+      <Navbar 
+        currentLang={currentLang} 
+        onLangChange={handleLangChange} 
+        onSearch={handleSearch}
+        onToggleSidebar={() => setIsSidebarOpen(true)}
+        onHomeClick={goHome}
+      />
+
+      <Sidebar 
+        isOpen={isSidebarOpen} 
+        onClose={() => setIsSidebarOpen(false)} 
+        currentLang={currentLang}
+        onGenreSelect={handleGenreSelect}
+      />
+
+      <main className="pb-24">
+        <AnimatePresence mode="wait">
+          {loading ? (
+            <motion.div 
+              key="loader"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="fixed inset-0 flex items-center justify-center bg-black z-40"
+            >
+              <div className="w-16 h-16 border-4 border-white/10 border-t-red-600 rounded-full animate-spin" />
+            </motion.div>
+          ) : searchResults ? (
+            <motion.div 
+              key="search"
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              className="pt-32 px-4 md:px-12"
+            >
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-8">
+                <div className="flex items-center gap-4">
+                  <h1 className="text-2xl md:text-3xl font-black uppercase tracking-tighter border-l-4 border-red-600 pl-4">
+                    {t.search}
+                  </h1>
+                  <button onClick={goHome} className="text-red-600 text-xs font-bold uppercase hover:underline">
+                    {t.backHome}
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-4 bg-zinc-900/50 p-2 rounded-xl border border-white/5">
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] uppercase font-bold text-gray-500">{t.sortBy}</span>
+                    <select 
+                      value={sortBy} 
+                      onChange={(e) => setSortBy(e.target.value as SortOption)}
+                      className="bg-black text-[10px] font-bold uppercase p-1 rounded border border-white/10 outline-none"
+                    >
+                      <option value="newest">{t.newest}</option>
+                      <option value="oldest">{t.oldest}</option>
+                      <option value="rating">{t.rating}</option>
+                    </select>
+                  </div>
+                  <div className="h-4 w-px bg-white/10" />
+                  <div className="flex items-center gap-2">
+                    <button onClick={() => setViewMode('grid')} className={cn("p-1 rounded", viewMode === 'grid' ? "bg-red-600 text-white" : "text-gray-500 hover:text-white")}><LayoutGrid size={14} /></button>
+                    <button onClick={() => setViewMode('list')} className={cn("p-1 rounded", viewMode === 'list' ? "bg-red-600 text-white" : "text-gray-500 hover:text-white")}><List size={14} /></button>
+                  </div>
+                  {viewMode === 'grid' && (
+                    <>
+                      <div className="h-4 w-px bg-white/10" />
+                      <div className="flex items-center gap-2">
+                        <span className="text-[10px] uppercase font-bold text-gray-500">{t.gridSize}</span>
+                        <input type="range" min="2" max="10" value={gridSize} onChange={(e) => setGridSize(parseInt(e.target.value))} className="w-20 accent-red-600" />
+                      </div>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              <div className="space-y-12">
+                {searchCategories?.movies.length! > 0 && (
+                  <section>
+                    <h2 className="text-lg font-black uppercase mb-4 text-red-600">{t.movies}</h2>
+                    <div className={cn("grid gap-6", viewMode === 'list' ? "grid-cols-1 md:grid-cols-2 lg:grid-cols-3" : gridColsClass)}>
+                      {searchCategories?.movies.map(renderMovieCard)}
+                    </div>
+                  </section>
+                )}
+                {searchCategories?.series.length! > 0 && (
+                  <section>
+                    <h2 className="text-lg font-black uppercase mb-4 text-red-600">{t.series}</h2>
+                    <div className={cn("grid gap-6", viewMode === 'list' ? "grid-cols-1 md:grid-cols-2 lg:grid-cols-3" : gridColsClass)}>
+                      {searchCategories?.series.map(renderMovieCard)}
+                    </div>
+                  </section>
+                )}
+                {searchCategories?.actors.length! > 0 && (
+                  <section>
+                    <h2 className="text-lg font-black uppercase mb-4 text-red-600">{t.actors}</h2>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-6">
+                      {searchCategories?.actors.map(renderActorCard)}
+                    </div>
+                  </section>
+                )}
+                {searchResults?.results.length === 0 && <p className="text-gray-500 text-xl">{t.noResults}</p>}
+                
+                {searchResults && searchResults.page < searchResults.totalPages && (
+                  <div className="mt-12 flex justify-center">
+                    <button 
+                      onClick={loadMoreSearch}
+                      disabled={loadingMore}
+                      className="flex items-center gap-2 bg-red-600 hover:bg-red-700 text-white px-8 py-3 rounded-full font-black uppercase tracking-tighter transition-all disabled:opacity-50"
+                    >
+                      {loadingMore ? <div className="w-4 h-4 border-2 border-white/20 border-t-white rounded-full animate-spin" /> : <Plus size={18} />}
+                      {t.loadMore}
+                    </button>
+                  </div>
+                )}
+              </div>
+            </motion.div>
+          ) : genreResults ? (
+            <motion.div 
+              key="genre"
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              className="pt-32 px-4 md:px-12"
+            >
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-8">
+                <div className="flex items-center gap-4">
+                  <h1 className="text-2xl md:text-4xl font-black uppercase tracking-tighter border-l-4 border-red-600 pl-4">
+                    {genreResults.name}
+                  </h1>
+                  <button onClick={goHome} className="text-red-600 text-xs font-bold uppercase hover:underline">
+                    {t.backHome}
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-4 bg-zinc-900/50 p-2 rounded-xl border border-white/5">
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] uppercase font-bold text-gray-500">{t.sortBy}</span>
+                    <select 
+                      value={sortBy} 
+                      onChange={(e) => setSortBy(e.target.value as SortOption)}
+                      className="bg-black text-[10px] font-bold uppercase p-1 rounded border border-white/10 outline-none"
+                    >
+                      <option value="newest">{t.newest}</option>
+                      <option value="oldest">{t.oldest}</option>
+                      <option value="rating">{t.rating}</option>
+                    </select>
+                  </div>
+                  <div className="h-4 w-px bg-white/10" />
+                  <div className="flex items-center gap-2">
+                    <button onClick={() => setViewMode('grid')} className={cn("p-1 rounded", viewMode === 'grid' ? "bg-red-600 text-white" : "text-gray-500 hover:text-white")}><LayoutGrid size={14} /></button>
+                    <button onClick={() => setViewMode('list')} className={cn("p-1 rounded", viewMode === 'list' ? "bg-red-600 text-white" : "text-gray-500 hover:text-white")}><List size={14} /></button>
+                  </div>
+                  {viewMode === 'grid' && (
+                    <>
+                      <div className="h-4 w-px bg-white/10" />
+                      <div className="flex items-center gap-2">
+                        <span className="text-[10px] uppercase font-bold text-gray-500">{t.gridSize}</span>
+                        <input type="range" min="2" max="10" value={gridSize} onChange={(e) => setGridSize(parseInt(e.target.value))} className="w-20 accent-red-600" />
+                      </div>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              <div className={cn("grid gap-6", viewMode === 'list' ? "grid-cols-1 md:grid-cols-2 lg:grid-cols-3" : gridColsClass)}>
+                {sortedGenreMovies.map(renderMovieCard)}
+              </div>
+
+              {genreResults.page < genreResults.totalPages && (
+                <div className="mt-12 flex justify-center">
+                  <button 
+                    onClick={loadMoreGenre}
+                    disabled={loadingMore}
+                    className="flex items-center gap-2 bg-red-600 hover:bg-red-700 text-white px-8 py-3 rounded-full font-black uppercase tracking-tighter transition-all disabled:opacity-50"
+                  >
+                    {loadingMore ? <div className="w-4 h-4 border-2 border-white/20 border-t-white rounded-full animate-spin" /> : <Plus size={18} />}
+                    {t.loadMore}
+                  </button>
+                </div>
+              )}
+            </motion.div>
+          ) : (
+            <motion.div key="home" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
+              {heroMovie && (
+                <Hero 
+                  movie={heroMovie} 
+                  currentLang={currentLang} 
+                  onInfoClick={(m) => {
+                    setSelectedMovie(m);
+                    setAutoPlayTrailer(false);
+                  }} 
+                  onPlayClick={(m) => {
+                    setSelectedMovie(m);
+                    setAutoPlayTrailer(true);
+                  }}
+                />
+              )}
+              
+              <div className="space-y-8 -mt-20 relative z-20">
+                <MovieRow title={t.trending} movies={trending} onMovieClick={setSelectedMovie} />
+                <MovieRow title={t.movies} movies={topMovies} onMovieClick={setSelectedMovie} />
+                <MovieRow title={t.series} movies={topSeries} onMovieClick={setSelectedMovie} />
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </main>
+
+      <AnimatePresence>
+        {selectedMovie && (
+          <MovieModal 
+            movie={selectedMovie} 
+            currentLang={currentLang} 
+            onClose={() => {
+              setSelectedMovie(null);
+              setAutoPlayTrailer(false);
+            }} 
+            onActorClick={setSelectedActorId}
+            onMovieClick={setSelectedMovie}
+            autoPlay={autoPlayTrailer}
+          />
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {selectedActorId && (
+          <ActorModal 
+            actorId={selectedActorId} 
+            currentLang={currentLang} 
+            onClose={() => setSelectedActorId(null)} 
+          />
+        )}
+      </AnimatePresence>
+
+      <footer className="border-t border-white/10 py-12 px-4 md:px-12 bg-zinc-950">
+        <div className="max-w-7xl mx-auto flex flex-col md:flex-row justify-between items-center gap-8">
+          <h2 className="text-red-600 text-3xl font-black tracking-tighter">NETFLIX</h2>
+          <div className="flex gap-8 text-gray-500 text-sm font-bold uppercase tracking-widest">
+            <a href="#" className="hover:text-white transition-colors">Privacy</a>
+            <a href="#" className="hover:text-white transition-colors">Terms</a>
+            <a href="#" className="hover:text-white transition-colors">Help</a>
+          </div>
+          <p className="text-gray-600 text-xs">© 2026 Netflix Elite Universe. All rights reserved.</p>
+        </div>
+      </footer>
+    </div>
+  );
+}

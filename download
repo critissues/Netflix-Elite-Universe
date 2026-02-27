@@ -1,0 +1,82 @@
+import React, { useRef } from 'react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { Movie } from '../types';
+import { getImageUrl } from '../services/tmdb';
+import { cn } from '../lib/utils';
+import { motion } from 'motion/react';
+
+interface MovieRowProps {
+  title: string;
+  movies: Movie[];
+  onMovieClick: (movie: Movie) => void;
+}
+
+export const MovieRow: React.FC<MovieRowProps> = ({ title, movies, onMovieClick }) => {
+  const rowRef = useRef<HTMLDivElement>(null);
+
+  const scroll = (direction: 'left' | 'right') => {
+    if (rowRef.current) {
+      const { scrollLeft, clientWidth } = rowRef.current;
+      const scrollTo = direction === 'left' ? scrollLeft - clientWidth : scrollLeft + clientWidth;
+      rowRef.current.scrollTo({ left: scrollTo, behavior: 'smooth' });
+    }
+  };
+
+  return (
+    <div className="space-y-4 py-4 group">
+      <h2 className="text-xl md:text-2xl font-black text-white px-4 md:px-12 border-l-4 border-red-600 ml-4 md:ml-12 uppercase tracking-tighter">
+        {title}
+      </h2>
+      
+      <div className="relative px-4 md:px-12">
+        <button 
+          onClick={() => scroll('left')}
+          className="absolute left-0 top-0 bottom-0 z-10 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center w-12 text-white"
+        >
+          <ChevronLeft className="w-8 h-8" />
+        </button>
+
+        <div 
+          ref={rowRef}
+          className="flex gap-4 overflow-x-auto scrollbar-hide scroll-smooth pb-4"
+        >
+          {movies.map((movie) => (
+            <motion.div
+              key={movie.id}
+              whileHover={{ scale: 1.05 }}
+              onClick={() => onMovieClick(movie)}
+              className="flex-none w-40 md:w-56 cursor-pointer bg-zinc-900 rounded-lg overflow-hidden border border-white/5 hover:border-red-600/50 transition-colors"
+            >
+              <img 
+                src={getImageUrl(movie.poster_path)} 
+                alt={movie.title || movie.name}
+                className="w-full aspect-[2/3] object-cover"
+                loading="lazy"
+              />
+              <div className="p-3">
+                <h3 className="text-white font-bold text-xs md:text-sm truncate uppercase tracking-tighter">
+                  {movie.title || movie.name}
+                </h3>
+                <div className="flex items-center justify-between mt-1">
+                  <span className="text-gray-500 text-[10px] md:text-xs">
+                    {(movie.release_date || movie.first_air_date || '').split('-')[0]}
+                  </span>
+                  <span className="text-red-600 text-[10px] md:text-xs font-black">
+                    ★ {movie.vote_average.toFixed(1)}
+                  </span>
+                </div>
+              </div>
+            </motion.div>
+          ))}
+        </div>
+
+        <button 
+          onClick={() => scroll('right')}
+          className="absolute right-0 top-0 bottom-0 z-10 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center w-12 text-white"
+        >
+          <ChevronRight className="w-8 h-8" />
+        </button>
+      </div>
+    </div>
+  );
+};
